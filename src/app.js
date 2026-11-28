@@ -23,6 +23,7 @@ const adminStatsRoutes = require("./routes/adminStatsRoutes");
 const adminAuthRoutes = require("./routes/adminauthRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const adminManagementRoutes = require("./routes/adminManagementRoutes");
+const noteRoutes = require("./routes/noteRoutes");
 
 const app = express();
 
@@ -63,6 +64,10 @@ app.use("/api/reposts", repostRoutes);
 app.use("/api/saved-items", savedItemRoutes);
 app.use("/api/saved", savedItemRoutes);
 app.use("/api/search", searchRoutes);
+app.use("/api/notes", noteRoutes);
+app.use("/api/user-notes", noteRoutes);
+app.use("/api/users/notes", noteRoutes);
+app.use("/api/users/me/note", noteRoutes);
 app.get(
   "/api/explore",
   require("./middleware/authMiddleware"),

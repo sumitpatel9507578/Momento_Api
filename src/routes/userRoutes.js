@@ -2,6 +2,7 @@ const router = require("express").Router();
 const authMiddleware = require("../middleware/authMiddleware");
 const userController = require("../controllers/userController");
 const followController = require("../controllers/followController");
+const contentController = require("../controllers/contentController");
 const upload = require("../middleware/uploadMiddleware");
 
 router.get("/online", authMiddleware, userController.getOnline);
@@ -14,6 +15,7 @@ router.put("/profile", authMiddleware, upload.fields([
 ]), userController.updateProfile);
 router.put("/activity-status", authMiddleware, userController.updateActivityStatus);
 router.post("/:userId/follow", authMiddleware, followController.followUser);
+router.get("/:userId/reels", authMiddleware, contentController.getUserReels);
 router.get("/:userId", authMiddleware, userController.getProfile);
 router.get("/profile/:userId", authMiddleware, userController.getProfile);
 router.get("/:userId/followers", authMiddleware, followController.getFollowers);

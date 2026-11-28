@@ -135,10 +135,20 @@ async function deletePost(req, res) {
 async function createPost(req, res) {
   try {
     const { caption, mediaType } = req.body;
-    let mediaUrl = req.body.mediaUrl;
+    let mediaUrl =
+      req.body.mediaUrl || req.body.media_url || req.body.image || req.body.url;
 
     if (req.file) {
       mediaUrl = req.file.path;
+    } else if (req.files) {
+      const fileObj =
+        req.files.media?.[0] ||
+        req.files.file?.[0] ||
+        req.files.image?.[0] ||
+        (Array.isArray(req.files) ? req.files[0] : null);
+      if (fileObj) {
+        mediaUrl = fileObj.path;
+      }
     }
 
     if (!caption && !mediaUrl) {
@@ -149,8 +159,8 @@ async function createPost(req, res) {
 
     const post = await postModel.createPost(
       req.user.id,
-      caption,
-      mediaUrl,
+      caption || "",
+      mediaUrl || "",
       mediaType || "image",
     );
 
