@@ -1,17 +1,23 @@
+const fs = require("node:fs");
+const path = require("node:path");
 const multer = require("multer");
-const { CloudinaryStorage } = require("multer-storage-cloudinary");
-const cloudinary = require("../config/cloudinary");
 
-const storage = new CloudinaryStorage({
-  cloudinary,
-  params: {
-    folder: "momento",
-    resource_type: "auto",
+const uploadsDirectory = path.resolve(process.cwd(), "uploads");
+fs.mkdirSync(uploadsDirectory, { recursive: true });
+
+const storage = multer.diskStorage({
+  destination: (_req, _file, callback) => callback(null, uploadsDirectory),
+  filename: (_req, file, callback) => {
+    const extension = path.extname(file.originalname).toLowerCase();
+    callback(
+      null,
+      `${Date.now()}-${Math.random().toString(36).slice(2)}${extension}`,
+    );
   },
 });
 
 const uploadOptions = {
-  storage: storage,
+  storage,
   limits: { fileSize: 100 * 1024 * 1024 },
 };
 const upload = multer(uploadOptions);

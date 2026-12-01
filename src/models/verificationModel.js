@@ -1,5 +1,4 @@
 const db = require("../config/db");
-const cloudinary = require("../config/cloudinary");
 
 const APPLICATION_STATUSES = new Set([
   "submitted",
@@ -56,17 +55,28 @@ async function getEligibility(userId) {
   );
   const profileComplete = Boolean(
     user.username &&
-      user.full_name &&
-      user.profile_image &&
-      String(user.bio || "").trim(),
+    user.full_name &&
+    user.profile_image &&
+    String(user.bio || "").trim(),
   );
   return {
-    eligible:
-      followersCount >= 5000 && accountAgeDays >= 90 && profileComplete,
+    eligible: followersCount >= 5000 && accountAgeDays >= 90 && profileComplete,
     requirements: {
-      followers: { required: 5000, current: followersCount, met: followersCount >= 5000 },
-      accountAgeDays: { required: 90, current: accountAgeDays, met: accountAgeDays >= 90 },
-      profileComplete: { required: true, current: profileComplete, met: profileComplete },
+      followers: {
+        required: 5000,
+        current: followersCount,
+        met: followersCount >= 5000,
+      },
+      accountAgeDays: {
+        required: 90,
+        current: accountAgeDays,
+        met: accountAgeDays >= 90,
+      },
+      profileComplete: {
+        required: true,
+        current: profileComplete,
+        met: profileComplete,
+      },
     },
     isVerified: Boolean(user.is_verified),
   };
@@ -192,7 +202,10 @@ async function resubmitApplication({ userId, applicationData, document }) {
       ],
     );
     if (result.affectedRows !== 1) {
-      throw makeError("RESUBMISSION_FAILED", "Application could not be resubmitted");
+      throw makeError(
+        "RESUBMISSION_FAILED",
+        "Application could not be resubmitted",
+      );
     }
     await connection.commit();
     transactionStarted = false;
@@ -205,18 +218,8 @@ async function resubmitApplication({ userId, applicationData, document }) {
   }
 }
 
-function signedDocumentUrl(application) {
-  if (!application.document_public_id) return null;
-  const expiresAt = Math.floor(Date.now() / 1000) + 900;
-  return cloudinary.utils.private_download_url(
-    application.document_public_id,
-    application.document_format,
-    {
-      resource_type: application.document_resource_type,
-      type: "authenticated",
-      expires_at: expiresAt,
-    },
-  );
+function documentUrl(application) {
+  return application.document_public_id || null;
 }
 
 async function getStats() {
@@ -277,7 +280,7 @@ async function listApplications({ status, search, limit, offset }) {
   return {
     applications: rows.map((application) => ({
       ...application,
-      document_url: signedDocumentUrl(application),
+      document_url: documentUrl(application),
     })),
     total: Number(countRows[0]?.total || 0),
   };
@@ -305,28 +308,44 @@ async function reviewApplication({ applicationId, action, adminId, note }) {
       action === "approve" &&
       !["submitted", "under_review"].includes(application.status)
     ) {
-      throw makeError("INVALID_APPLICATION_TRANSITION", "Only pending applications can be approved");
+      throw makeError(
+        "INVALID_APPLICATION_TRANSITION",
+        "Only pending applications can be approved",
+      );
     }
     if (
       action === "reject" &&
       !["submitted", "under_review"].includes(application.status)
     ) {
-      throw makeError("INVALID_APPLICATION_TRANSITION", "Only pending applications can be rejected");
+      throw makeError(
+        "INVALID_APPLICATION_TRANSITION",
+        "Only pending applications can be rejected",
+      );
     }
-    if (action === "request_info" && !["submitted", "under_review"].includes(application.status)) {
-      throw makeError("INVALID_APPLICATION_TRANSITION", "Additional information can only be requested for pending applications");
+    if (
+      action === "request_info" &&
+      !["submitted", "under_review"].includes(application.status)
+    ) {
+      throw makeError(
+        "INVALID_APPLICATION_TRANSITION",
+        "Additional information can only be requested for pending applications",
+      );
     }
     if (action === "revoke" && application.status !== "approved") {
-      throw makeError("INVALID_APPLICATION_TRANSITION", "Only approved applications can be revoked");
+      throw makeError(
+        "INVALID_APPLICATION_TRANSITION",
+        "Only approved applications can be revoked",
+      );
     }
 
-    const status = action === "approve"
-      ? "approved"
-      : action === "reject"
-        ? "rejected"
-        : action === "request_info"
-          ? "under_review"
-          : "approved";
+    const status =
+      action === "approve"
+        ? "approved"
+        : action === "reject"
+          ? "rejected"
+          : action === "request_info"
+            ? "under_review"
+            : "approved";
     const needsResubmission = action === "request_info";
     await connection.query(
       `UPDATE verification_applications
@@ -340,10 +359,10 @@ async function reviewApplication({ applicationId, action, adminId, note }) {
       ],
     );
     if (action === "approve" || action === "revoke") {
-      await connection.query(
-        "UPDATE users SET is_verified = ? WHERE id = ?",
-        [action === "approve" ? 1 : 0, application.user_id],
-      );
+      await connection.query("UPDATE users SET is_verified = ? WHERE id = ?", [
+        action === "approve" ? 1 : 0,
+        application.user_id,
+      ]);
     }
     await connection.query(
       `INSERT INTO verification_review_history
@@ -358,9 +377,10 @@ async function reviewApplication({ applicationId, action, adminId, note }) {
       userId: application.user_id,
       action,
       status,
-      isVerified: action === "approve" || action === "revoke"
-        ? action === "approve"
-        : undefined,
+      isVerified:
+        action === "approve" || action === "revoke"
+          ? action === "approve"
+          : undefined,
       resubmissionRequested: needsResubmission,
     };
   } catch (error) {

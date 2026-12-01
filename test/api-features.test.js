@@ -724,12 +724,15 @@ async function fakeQuery(sql, params = []) {
       (like) => like.story_id === storyId && like.user_id === userId,
     );
     return [
-      [{
-        ownerId: story.userId,
-        likedByUser: liked ? userId : null,
-        likesCount: storedStoryLikes.filter((like) => like.story_id === storyId)
-          .length,
-      }],
+      [
+        {
+          ownerId: story.userId,
+          likedByUser: liked ? userId : null,
+          likesCount: storedStoryLikes.filter(
+            (like) => like.story_id === storyId,
+          ).length,
+        },
+      ],
       [],
     ];
   }
@@ -746,8 +749,7 @@ async function fakeQuery(sql, params = []) {
     const previousLength = storedStories.length;
     storedStories = storedStories.filter(
       (story) =>
-        story.id !== storyId ||
-        (userId !== null && story.userId !== userId),
+        story.id !== storyId || (userId !== null && story.userId !== userId),
     );
     return [{ affectedRows: previousLength - storedStories.length }, []];
   }
@@ -827,8 +829,7 @@ async function fakeQuery(sql, params = []) {
           viewedAt: view.viewed_at,
           liked: storedStoryLikes.some(
             (like) =>
-              like.story_id === view.story_id &&
-              like.user_id === view.user_id,
+              like.story_id === view.story_id && like.user_id === view.user_id,
           ),
         }))
         .sort((left, right) => right.viewedAt - left.viewedAt),
@@ -865,12 +866,10 @@ async function fakeQuery(sql, params = []) {
             (view) => view.story_id === story.id,
           ).length,
           viewed: storedStoryViews.some(
-            (view) =>
-              view.story_id === story.id && view.user_id === viewerId,
+            (view) => view.story_id === story.id && view.user_id === viewerId,
           ),
           isLiked: storedStoryLikes.some(
-            (like) =>
-              like.story_id === story.id && like.user_id === viewerId,
+            (like) => like.story_id === story.id && like.user_id === viewerId,
           ),
         })),
       [],
@@ -1632,10 +1631,7 @@ test("story endpoints report likes, views, viewers, and enforce story deletion o
     method: "POST",
   });
   assert.equal(missingStory.status, 404);
-  assert.equal(
-    (await request("/api/stories/404/viewers")).status,
-    404,
-  );
+  assert.equal((await request("/api/stories/404/viewers")).status, 404);
   assert.equal(
     (
       await request("/api/stories/21", {
@@ -1988,20 +1984,17 @@ test("reel likes report the missing migration and database failures without fals
   assert.equal(failedJson.isLiked, false);
 });
 
-test("story uploads persist Cloudinary URLs, list active stories, and reject invalid media", async () => {
+test("story uploads persist local URLs, list active stories, and reject invalid media", async () => {
   const imageUpload = await request("/api/stories", {
     method: "POST",
     body: JSON.stringify({
       mediaType: "image",
       files: undefined,
-      mediaUrl: "https://res.cloudinary.com/example/image/upload/story.jpg",
+      mediaUrl: "/uploads/story.jpg",
     }),
   });
   assert.equal(imageUpload.status, 201);
-  assert.equal(
-    storedStories[0].mediaUrl,
-    "https://res.cloudinary.com/example/image/upload/story.jpg",
-  );
+  assert.equal(storedStories[0].mediaUrl, "/uploads/story.jpg");
 
   const contentController = require("../src/controllers/contentController");
   const imageUploadResult = {
@@ -2023,7 +2016,7 @@ test("story uploads persist Cloudinary URLs, list active stories, and reject inv
       files: {
         media: [
           {
-            path: "https://res.cloudinary.com/example/image/upload/uploaded.jpg",
+            path: "/uploads/uploaded.jpg",
             mimetype: "image/jpeg",
           },
         ],
@@ -2032,10 +2025,7 @@ test("story uploads persist Cloudinary URLs, list active stories, and reject inv
     imageUploadResult,
   );
   assert.equal(imageUploadResult.statusCode, 201);
-  assert.equal(
-    storedStories[1].mediaUrl,
-    "https://res.cloudinary.com/example/image/upload/uploaded.jpg",
-  );
+  assert.equal(storedStories[1].mediaUrl, "/uploads/uploaded.jpg");
 
   const uploadResult = {
     statusCode: null,
@@ -2056,7 +2046,7 @@ test("story uploads persist Cloudinary URLs, list active stories, and reject inv
       files: {
         story: [
           {
-            path: "https://res.cloudinary.com/example/video/upload/story.mp4",
+            path: "/uploads/story.mp4",
             mimetype: "video/mp4",
           },
         ],
@@ -2066,10 +2056,7 @@ test("story uploads persist Cloudinary URLs, list active stories, and reject inv
   );
   assert.equal(uploadResult.statusCode, 201);
   assert.equal(storedStories[2].mediaType, "video");
-  assert.equal(
-    storedStories[2].mediaUrl,
-    "https://res.cloudinary.com/example/video/upload/story.mp4",
-  );
+  assert.equal(storedStories[2].mediaUrl, "/uploads/story.mp4");
 
   const invalidUploadResult = {
     statusCode: null,
@@ -2109,7 +2096,7 @@ test("story uploads persist Cloudinary URLs, list active stories, and reject inv
     {
       user: { id: 7 },
       body: {
-        mediaUrl: "https://res.cloudinary.com/example/image/upload/expired.jpg",
+        mediaUrl: "/uploads/expired.jpg",
         expiresAt: "2020-01-01T00:00:00Z",
       },
     },
@@ -2136,7 +2123,7 @@ test("story uploads persist Cloudinary URLs, list active stories, and reject inv
     {
       user: { id: 7 },
       body: {
-        mediaUrl: "https://res.cloudinary.com/example/image/upload/fails.jpg",
+        mediaUrl: "/uploads/fails.jpg",
       },
     },
     failedStoryResult,
@@ -2147,7 +2134,7 @@ test("story uploads persist Cloudinary URLs, list active stories, and reject inv
   storedStories.push({
     id: 999,
     userId: 7,
-    mediaUrl: "https://res.cloudinary.com/example/image/upload/expired.jpg",
+    mediaUrl: "/uploads/expired.jpg",
     mediaType: "image",
     expiresAt: new Date("2020-01-01T00:00:00Z"),
   });

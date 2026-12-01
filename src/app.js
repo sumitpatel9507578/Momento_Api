@@ -28,6 +28,24 @@ const noteRoutes = require("./routes/noteRoutes");
 const app = express();
 
 app.use(cors());
+app.use("/uploads", express.static("uploads", { dotfiles: "deny" }));
+app.use((req, _res, next) => {
+  const normalize = (file) => {
+    if (!file?.path) return file;
+    const normalizedPath = String(file.path).replace(/\\/g, "/");
+    const uploadsIndex = normalizedPath.indexOf("/uploads/");
+    if (uploadsIndex >= 0) file.path = normalizedPath.slice(uploadsIndex);
+    return file;
+  };
+  normalize(req.file);
+  if (Array.isArray(req.files)) req.files.forEach(normalize);
+  if (req.files && !Array.isArray(req.files)) {
+    Object.values(req.files).forEach((files) => {
+      if (Array.isArray(files)) files.forEach(normalize);
+    });
+  }
+  next();
+});
 app.use(
   "/api/reports",
   express.json({ limit: "8kb" }),

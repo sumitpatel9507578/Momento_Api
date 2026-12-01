@@ -1,9 +1,26 @@
+const fs = require("node:fs");
+const path = require("node:path");
 const multer = require("multer");
-const { Readable } = require("node:stream");
-const cloudinary = require("../config/cloudinary");
+
+const verificationDirectory = path.resolve(
+  process.cwd(),
+  "uploads",
+  "verification",
+);
+fs.mkdirSync(verificationDirectory, { recursive: true });
 
 const upload = multer({
-  storage: multer.memoryStorage(),
+  storage: multer.diskStorage({
+    destination: (_req, _file, callback) =>
+      callback(null, verificationDirectory),
+    filename: (_req, file, callback) => {
+      const extension = path.extname(file.originalname).toLowerCase();
+      callback(
+        null,
+        `verification-${Date.now()}-${Math.random().toString(36).slice(2)}${extension}`,
+      );
+    },
+  }),
   limits: { fileSize: 10 * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, callback) => {
     const allowedTypes = new Set([
@@ -24,31 +41,12 @@ const upload = multer({
   { name: "additional_document", maxCount: 1 },
 ]);
 
-function uploadPrivateDocument(file) {
-  return new Promise((resolve, reject) => {
-    const resourceType = file.mimetype.startsWith("image/") ? "image" : "raw";
-    const stream = cloudinary.uploader.upload_stream(
-      {
-        folder: "momento/verification",
-        resource_type: resourceType,
-        type: "authenticated",
-        use_filename: false,
-        unique_filename: true,
-      },
-      (error, result) => {
-        if (error) return reject(error);
-        if (!result?.public_id || !result?.format) {
-          return reject(new Error("Cloudinary returned incomplete upload details"));
-        }
-        return resolve({
-          publicId: result.public_id,
-          resourceType,
-          format: result.format,
-        });
-      },
-    );
-    Readable.from(file.buffer).pipe(stream);
-  });
+function storeDocument(file) {
+  return {
+    publicId: `/uploads/verification/${path.basename(file.path)}`,
+    resourceType: file.mimetype.startsWith("image/") ? "image" : "raw",
+    format: path.extname(file.originalname).slice(1).toLowerCase(),
+  };
 }
 
 module.exports = function verificationUploadMiddleware(req, res, next) {
@@ -82,7 +80,7 @@ module.exports = function verificationUploadMiddleware(req, res, next) {
 
     try {
       [req.verificationDocumentField] = selected[0];
-      req.verificationDocument = await uploadPrivateDocument(selected[0][1]);
+      req.verificationDocument = storeDocument(selected[0][1]);
       return next();
     } catch (error) {
       console.error("Verification document upload error:", error);
