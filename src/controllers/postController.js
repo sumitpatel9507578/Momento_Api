@@ -2,6 +2,7 @@ const postModel = require("../models/postModel");
 const db = require("../config/db");
 const notificationModel = require("../models/notificationModel");
 const { trackContentView } = require("../services/contentViewTracker");
+const { toPublicMediaUrl } = require("../utils/mediaUrl");
 
 // --- Feed ---
 async function getFeed(req, res) {
@@ -10,13 +11,24 @@ async function getFeed(req, res) {
     const limit = parseInt(req.query.limit) || 20;
     const offset = (page - 1) * limit;
 
-    const followingOnly = ["true", "1"].includes(String(req.query.following || "").toLowerCase());
-    const posts = await postModel.getFeed(limit, offset, req.user.id, followingOnly);
+    const followingOnly = ["true", "1"].includes(
+      String(req.query.following || "").toLowerCase(),
+    );
+    const posts = await postModel.getFeed(
+      limit,
+      offset,
+      req.user.id,
+      followingOnly,
+    );
+    const data = posts.map((post) => ({
+      ...post,
+      mediaUrl: toPublicMediaUrl(req, post.mediaUrl),
+    }));
 
     return res.status(200).json({
       success: true,
       message: "Feed fetched successfully",
-      data: posts,
+      data,
     });
   } catch (error) {
     console.error("Get feed error:", error);
@@ -30,11 +42,15 @@ async function getUserPosts(req, res) {
   try {
     const userId = req.params.userId;
     const posts = await postModel.getPostsByUserId(userId, req.user.id);
+    const data = posts.map((post) => ({
+      ...post,
+      mediaUrl: toPublicMediaUrl(req, post.mediaUrl),
+    }));
 
     return res.status(200).json({
       success: true,
       message: "User posts fetched successfully",
-      data: posts,
+      data,
     });
   } catch (error) {
     console.error("Get user posts error:", error);
@@ -49,16 +65,29 @@ async function getUserPosts(req, res) {
 async function getPost(req, res) {
   const postId = Number(req.params.postId);
   if (!Number.isSafeInteger(postId) || postId <= 0) {
-    return res.status(400).json({ success: false, message: "A valid post ID is required" });
+    return res
+      .status(400)
+      .json({ success: false, message: "A valid post ID is required" });
   }
   try {
     const post = await postModel.getPostById(postId, Number(req.user.id));
-    if (!post) return res.status(404).json({ success: false, message: "Post not found" });
+    if (!post)
+      return res
+        .status(404)
+        .json({ success: false, message: "Post not found" });
     void trackContentView("post", postId, req.user.id);
-    return res.json({ success: true, data: post });
+    return res.json({
+      success: true,
+      data: {
+        ...post,
+        mediaUrl: toPublicMediaUrl(req, post.mediaUrl),
+      },
+    });
   } catch (error) {
     console.error("Get post error:", error);
-    return res.status(500).json({ success: false, message: "Failed to fetch post" });
+    return res
+      .status(500)
+      .json({ success: false, message: "Failed to fetch post" });
   }
 }
 
@@ -66,7 +95,11 @@ async function updatePost(req, res) {
   try {
     const postId = Number(req.params.postId);
     const { caption } = req.body;
-    if (!Number.isSafeInteger(postId) || postId <= 0 || typeof caption !== "string") {
+    if (
+      !Number.isSafeInteger(postId) ||
+      postId <= 0 ||
+      typeof caption !== "string"
+    ) {
       return res.status(400).json({
         success: false,
         message: "A valid post ID and caption are required",
@@ -139,7 +172,7 @@ async function createPost(req, res) {
       req.body.mediaUrl || req.body.media_url || req.body.image || req.body.url;
 
     if (req.file) {
-      mediaUrl = req.file.path;
+      mediaUrl = toPublicMediaUrl(req, req.file.path);
     } else if (req.files) {
       const fileObj =
         req.files.media?.[0] ||
@@ -147,7 +180,7 @@ async function createPost(req, res) {
         req.files.image?.[0] ||
         (Array.isArray(req.files) ? req.files[0] : null);
       if (fileObj) {
-        mediaUrl = fileObj.path;
+        mediaUrl = toPublicMediaUrl(req, fileObj.path);
       }
     }
 
@@ -182,9 +215,17 @@ async function createPost(req, res) {
 async function likePost(req, res) {
   try {
     const routeReelId = req.params.reelId;
-    const bodyReelId = req.query.reelId || req.query.reel_id || req.body.reelId || req.body.reel_id;
+    const bodyReelId =
+      req.query.reelId ||
+      req.query.reel_id ||
+      req.body.reelId ||
+      req.body.reel_id;
     const rId = routeReelId || bodyReelId;
-    const bodyPostId = req.query.postId || req.query.post_id || req.body.postId || req.body.post_id;
+    const bodyPostId =
+      req.query.postId ||
+      req.query.post_id ||
+      req.body.postId ||
+      req.body.post_id;
     const pId = rId ? null : req.params.postId || bodyPostId;
     const hasPostId = pId !== undefined && pId !== null && pId !== "";
     const hasReelId = rId !== undefined && rId !== null && rId !== "";
@@ -256,7 +297,8 @@ async function likePost(req, res) {
     if (error.code === "REEL_LIKES_MIGRATION_REQUIRED") {
       return res.status(503).json({
         success: false,
-        message: "Reel likes require a database migration before they can be used",
+        message:
+          "Reel likes require a database migration before they can be used",
         isLiked: false,
       });
     }
@@ -279,14 +321,29 @@ async function createComment(req, res) {
         .json({ success: false, message: "Comment is required" });
     }
 
-    const parentCommentId = req.body.parentCommentId == null
-      ? null
-      : Number(req.body.parentCommentId);
-    if (parentCommentId !== null && (!Number.isSafeInteger(parentCommentId) || parentCommentId <= 0)) {
-      return res.status(400).json({ success: false, message: "parentCommentId must be a positive integer" });
+    const parentCommentId =
+      req.body.parentCommentId == null
+        ? null
+        : Number(req.body.parentCommentId);
+    if (
+      parentCommentId !== null &&
+      (!Number.isSafeInteger(parentCommentId) || parentCommentId <= 0)
+    ) {
+      return res
+        .status(400)
+        .json({
+          success: false,
+          message: "parentCommentId must be a positive integer",
+        });
     }
     const contentOwnerId = await postModel.getContentOwner(postId, reelId);
-    const commentId = await postModel.createComment(req.user.id, postId, comment, reelId, parentCommentId);
+    const commentId = await postModel.createComment(
+      req.user.id,
+      postId,
+      comment,
+      reelId,
+      parentCommentId,
+    );
     await notificationModel.createNotification(
       contentOwnerId,
       req.user.id,
