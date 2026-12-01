@@ -113,7 +113,7 @@ async function register(req, res) {
     return res.status(201).json({
       success: true,
       message: "User registered successfully",
-      data: { token, refreshToken, user: user },
+      data: { token, accessToken: token, refreshToken, user: user },
     });
   } catch (error) {
     console.error("[AUTH] Register Crash:", error);
@@ -137,9 +137,20 @@ async function register(req, res) {
 
 async function login(req, res) {
   try {
-    const { email, password } = req.body;
+    const email = String(req.body.email || req.body.username || "").trim();
+    const password = req.body.password;
     const deviceToken = req.body.deviceToken || req.body.device_token;
-    const userInDb = await userModel.getUserByEmail(email);
+
+    if (!email || typeof password !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Email and password are required",
+      });
+    }
+
+    const userInDb =
+      (await userModel.getUserByEmail(email)) ||
+      (await userModel.getUserByUsername(email));
 
     if (!userInDb)
       return res
@@ -189,7 +200,7 @@ async function login(req, res) {
     return res.status(200).json({
       success: true,
       message: "Login successful",
-      data: { token, refreshToken, user: user },
+      data: { token, accessToken: token, refreshToken, user: user },
     });
   } catch (error) {
     console.error("[AUTH] Login Crash:", error);
@@ -241,7 +252,11 @@ async function refresh(req, res) {
     return res.json({
       success: true,
       message: "Token refreshed successfully",
-      data: { token: accessToken, refreshToken: rotatedRefreshToken },
+      data: {
+        token: accessToken,
+        accessToken,
+        refreshToken: rotatedRefreshToken,
+      },
     });
   } catch (error) {
     if (
