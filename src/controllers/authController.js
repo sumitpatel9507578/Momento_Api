@@ -90,30 +90,11 @@ async function register(req, res) {
     console.log("[AUTH] User created in DB with ID:", id);
 
     const user = await userModel.getUserById(id);
-    const token = jwt.sign(
-      {
-        id: user.id,
-        username: user.username,
-        email: user.email,
-        role: user.role || assignedRole,
-      },
-      process.env.JWT_SECRET || "momento_fallback_secret",
-      { expiresIn: "7d" },
-    );
-    const refreshToken = jwt.sign(
-      { id: user.id, username: user.username, role: user.role || assignedRole },
-      process.env.JWT_REFRESH_SECRET ||
-        process.env.JWT_SECRET ||
-        "momento_fallback_secret",
-      { expiresIn: "30d" },
-    );
-
-    await userModel.saveAuthTokens(id, token, refreshToken, deviceToken);
 
     return res.status(201).json({
       success: true,
       message: "User registered successfully",
-      data: { token, accessToken: token, refreshToken, user: user },
+      data: { user },
     });
   } catch (error) {
     console.error("[AUTH] Register Crash:", error);

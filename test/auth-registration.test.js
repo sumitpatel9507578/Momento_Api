@@ -5,7 +5,6 @@ process.env.JWT_SECRET = "test-only-jwt-secret";
 
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const jwt = require("jsonwebtoken");
 const authController = require("../src/controllers/authController");
 const db = require("../src/config/db");
 const userModel = require("../src/models/userModel");
@@ -56,7 +55,7 @@ async function register(body) {
   return response;
 }
 
-test("admin registration persists the verified role and includes it in the access token", async (t) => {
+test("admin registration persists the verified role without issuing an access token", async (t) => {
   const model = mockAuthModel(t);
   const previousCode = process.env.ADMIN_REGISTRATION_CODE;
   process.env.ADMIN_REGISTRATION_CODE = "admin-secret";
@@ -76,7 +75,9 @@ test("admin registration persists the verified role and includes it in the acces
   assert.equal(response.statusCode, 201);
   assert.equal(model.createdRole, "admin");
   assert.equal(response.payload.data.user.role, "admin");
-  assert.equal(jwt.verify(response.payload.data.token, process.env.JWT_SECRET).role, "admin");
+  assert.equal("token" in response.payload.data, false);
+  assert.equal("accessToken" in response.payload.data, false);
+  assert.equal("refreshToken" in response.payload.data, false);
 });
 
 test("admin registration rejects an invalid authorization code before creating an account", async (t) => {
@@ -105,7 +106,8 @@ test("admin registration reports missing server configuration without creating a
   const previousCode = process.env.ADMIN_REGISTRATION_CODE;
   delete process.env.ADMIN_REGISTRATION_CODE;
   t.after(() => {
-    if (previousCode !== undefined) process.env.ADMIN_REGISTRATION_CODE = previousCode;
+    if (previousCode !== undefined)
+      process.env.ADMIN_REGISTRATION_CODE = previousCode;
   });
 
   const response = await register({
@@ -141,12 +143,9 @@ test("user creation writes the supplied role when the users schema supports it",
   let insertParams;
   db.query = async (query, params) => {
     if (query.startsWith("SHOW COLUMNS FROM users")) {
-      return [[
-        "username",
-        "email",
-        "password",
-        "role",
-      ].map((Field) => ({ Field }))];
+      return [
+        ["username", "email", "password", "role"].map((Field) => ({ Field })),
+      ];
     }
     insertQuery = query;
     insertParams = params;
