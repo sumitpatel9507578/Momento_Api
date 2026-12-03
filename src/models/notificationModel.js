@@ -23,7 +23,31 @@ async function createNotification(userId, actorId, eventType, entityType, entity
   );
 }
 
+async function markNotificationAsRead(notificationId, userId) {
+  const [result] = await db.query(
+    "UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?",
+    [notificationId, userId],
+  );
+  if (result.affectedRows > 0) return true;
+
+  const [rows] = await db.query(
+    "SELECT id FROM notifications WHERE id = ? AND user_id = ? LIMIT 1",
+    [notificationId, userId],
+  );
+  return rows.length > 0;
+}
+
+async function markAllNotificationsAsRead(userId) {
+  const [result] = await db.query(
+    "UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0",
+    [userId],
+  );
+  return result.affectedRows;
+}
+
 module.exports = {
   getNotificationsByUserId,
   createNotification,
+  markNotificationAsRead,
+  markAllNotificationsAsRead,
 };

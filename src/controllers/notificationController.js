@@ -1,5 +1,5 @@
 const notificationModel = require("../models/notificationModel");
-const db = require("../config/db");
+const userDeviceModel = require("../models/userDeviceModel");
 
 // Get notifications for the authenticated user
 async function getNotifications(req, res) {
@@ -29,16 +29,15 @@ async function markRead(req, res) {
     return res.status(400).json({ success: false, message: "A valid notification ID is required" });
   }
   try {
-    const [result] = await db.query(
-      "UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?",
-      [notificationId, req.user.id],
+    const updated = await notificationModel.markNotificationAsRead(
+      notificationId,
+      req.user.id,
     );
-    if (!result.affectedRows) {
-      const [rows] = await db.query(
-        "SELECT id FROM notifications WHERE id = ? AND user_id = ?",
-        [notificationId, req.user.id],
-      );
-      if (!rows.length) return res.status(404).json({ success: false, message: "Notification not found" });
+    if (!updated) {
+      return res.status(404).json({
+        success: false,
+        message: "Notification not found",
+      });
     }
     return res.json({ success: true, data: { id: notificationId, isRead: true } });
   } catch (error) {
@@ -47,7 +46,94 @@ async function markRead(req, res) {
   }
 }
 
+async function markAllRead(req, res) {
+  try {
+    const updatedCount = await notificationModel.markAllNotificationsAsRead(
+      req.user.id,
+    );
+    return res.json({
+      success: true,
+      data: { updatedCount },
+    });
+  } catch (error) {
+    console.error("Mark all notifications read error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update notifications",
+    });
+  }
+}
+
+async function registerDevice(req, res) {
+  const fcmToken =
+    typeof req.body.fcmToken === "string"
+      ? req.body.fcmToken.trim()
+      : typeof req.body.fcm_token === "string"
+        ? req.body.fcm_token.trim()
+        : "";
+  const deviceType =
+    typeof req.body.deviceType === "string"
+      ? req.body.deviceType.trim().slice(0, 20)
+      : typeof req.body.device_type === "string"
+        ? req.body.device_type.trim().slice(0, 20)
+        : "android";
+
+  if (!fcmToken) {
+    return res.status(400).json({
+      success: false,
+      message: "FCM token is required",
+    });
+  }
+
+  try {
+    await userDeviceModel.saveOrUpdateDeviceToken(
+      req.user.id,
+      fcmToken,
+      deviceType,
+    );
+    return res.status(200).json({
+      success: true,
+      message: "Device registered successfully",
+      data: null,
+    });
+  } catch (error) {
+    console.error("Register device token error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to register device",
+    });
+  }
+}
+
+async function deactivateDevice(req, res) {
+  const fcmToken =
+    typeof req.body.fcmToken === "string"
+      ? req.body.fcmToken.trim()
+      : typeof req.body.fcm_token === "string"
+        ? req.body.fcm_token.trim()
+        : "";
+  if (!fcmToken) {
+    return res.status(400).json({
+      success: false,
+      message: "FCM token is required",
+    });
+  }
+  try {
+    await userDeviceModel.deactivateUserDevice(req.user.id, fcmToken);
+    return res.json({ success: true, data: null });
+  } catch (error) {
+    console.error("Deactivate device token error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to deactivate device",
+    });
+  }
+}
+
 module.exports = {
   getNotifications,
   markRead,
+  markAllRead,
+  registerDevice,
+  deactivateDevice,
 };

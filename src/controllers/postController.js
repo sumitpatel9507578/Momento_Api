@@ -1,6 +1,7 @@
 const postModel = require("../models/postModel");
 const db = require("../config/db");
 const notificationModel = require("../models/notificationModel");
+const notificationService = require("../services/notificationService");
 const { trackContentView } = require("../services/contentViewTracker");
 const { toPublicMediaUrl } = require("../utils/mediaUrl");
 
@@ -266,13 +267,24 @@ async function likePost(req, res) {
 
     const ownerId = await postModel.getContentOwner(postTargetId, reelTargetId);
     await postModel.createLike(req.user.id, postTargetId, reelTargetId);
-    await notificationModel.createNotification(
-      ownerId,
-      req.user.id,
-      "like",
-      hasPostId ? "post" : "reel",
-      contentId,
-    );
+    try {
+      await notificationModel.createNotification(
+        ownerId,
+        req.user.id,
+        "like",
+        hasPostId ? "post" : "reel",
+        contentId,
+      );
+      if (hasPostId) {
+        void notificationService.sendPostLikeNotification(
+          ownerId,
+          req.user.id,
+          contentId,
+        );
+      }
+    } catch (error) {
+      console.error("Like notification handling failed:", error.message);
+    }
     return res.status(201).json({
       success: true,
       message: "Liked",
