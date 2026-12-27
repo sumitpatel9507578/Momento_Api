@@ -2,52 +2,101 @@ const db = require("../config/db");
 const userDeviceModel = require("../models/userDeviceModel");
 const { getMessaging } = require("../config/firebase");
 
+const MAX_MULTICAST_TOKENS = 500;
+const INVALID_TOKEN_CODES = new Set([
+  "messaging/invalid-registration-token",
+  "messaging/registration-token-not-registered",
+  "messaging/unregistered",
+]);
+
 function toStringData(data = {}) {
   return Object.fromEntries(
     Object.entries(data).map(([key, value]) => [key, String(value ?? "")]),
   );
 }
 
+function safeErrorCode(error) {
+  return typeof error?.code === "string" &&
+    /^[a-z0-9._/-]{1,100}$/i.test(error.code)
+    ? error.code
+    : "unknown";
+}
+
 async function sendPushNotificationToTokens(tokens, notification, data = {}) {
   if (!tokens.length) return { sent: 0, failed: 0, deactivated: 0 };
 
+  let sent = 0;
+  let failed = 0;
+  let deactivated = 0;
+  const invalidTokens = [];
+  let messaging;
+
   try {
-    const messaging = getMessaging();
-    const response = await messaging.sendEachForMulticast({
-      tokens,
-      notification,
-      data: toStringData(data),
-      android: { priority: "high" },
-      apns: { headers: { "apns-priority": "10" } },
-    });
-
-    let deactivated = 0;
-    const invalidErrors = new Set([
-      "messaging/invalid-registration-token",
-      "messaging/registration-token-not-registered",
-      "messaging/unregistered",
-    ]);
-
-    for (let index = 0; index < response.responses.length; index += 1) {
-      const result = response.responses[index];
-      if (
-        !result.success &&
-        invalidErrors.has(result.error?.code)
-      ) {
-        await userDeviceModel.deactivateDeviceToken(tokens[index]);
-        deactivated += 1;
-      }
-    }
-
-    return {
-      sent: response.successCount,
-      failed: response.failureCount,
-      deactivated,
-    };
+    messaging = getMessaging();
   } catch (error) {
-    console.error("FCM push delivery failed:", error.message);
-    return { sent: 0, failed: tokens.length, deactivated: 0 };
+    console.error("FCM initialization failed before delivery.", {
+      code: safeErrorCode(error),
+      tokenCount: tokens.length,
+    });
+    return { sent, failed: tokens.length, deactivated };
   }
+
+  for (let start = 0; start < tokens.length; start += MAX_MULTICAST_TOKENS) {
+    const batch = tokens.slice(start, start + MAX_MULTICAST_TOKENS);
+    try {
+      const response = await messaging.sendEachForMulticast({
+        tokens: batch,
+        notification,
+        data: toStringData(data),
+        android: { priority: "high" },
+        apns: { headers: { "apns-priority": "10" } },
+      });
+
+      sent += response.successCount;
+      failed += response.failureCount;
+      for (let index = 0; index < response.responses.length; index += 1) {
+        const result = response.responses[index];
+        if (!result.success && INVALID_TOKEN_CODES.has(result.error?.code)) {
+          invalidTokens.push(batch[index]);
+        }
+      }
+
+      if (response.failureCount > 0) {
+        const codes = [
+          ...new Set(
+            response.responses
+              .filter((result) => !result.success)
+              .map((result) => safeErrorCode(result.error)),
+          ),
+        ];
+        console.error("FCM batch delivery had failures.", {
+          code: codes.join(","),
+          failed: response.failureCount,
+        });
+      }
+    } catch (error) {
+      failed += batch.length;
+      console.error("FCM batch delivery failed.", {
+        code: safeErrorCode(error),
+        tokenCount: batch.length,
+      });
+    }
+  }
+
+  const cleanupResults = await Promise.allSettled(
+    invalidTokens.map((token) => userDeviceModel.deactivateDeviceToken(token)),
+  );
+  cleanupResults.forEach((result) => {
+    if (result.status === "fulfilled") {
+      deactivated += 1;
+    } else {
+      console.error("Could not deactivate an invalid FCM token.", {
+        code: safeErrorCode(result.reason),
+      });
+    }
+  });
+
+  return { sent, failed, deactivated };
 }
 
 async function sendPushNotificationToUser(userId, notification, data = {}) {
@@ -55,41 +104,63 @@ async function sendPushNotificationToUser(userId, notification, data = {}) {
     const tokens = await userDeviceModel.getActiveDeviceTokensByUserId(userId);
     return await sendPushNotificationToTokens(tokens, notification, data);
   } catch (error) {
-    console.error("FCM notification preparation failed:", error.message);
+    console.error("FCM notification preparation failed.", {
+      code: safeErrorCode(error),
+    });
     return { sent: 0, failed: 0, deactivated: 0 };
   }
 }
 
-async function sendPostLikeNotification(receiverId, senderId, postId) {
-  if (Number(receiverId) === Number(senderId)) return null;
+async function sendActivityPushNotification(
+  recipientId,
+  actorId,
+  eventType,
+  entityType,
+  entityId,
+) {
+  if (!recipientId || Number(recipientId) === Number(actorId)) return null;
 
-  let senderName = "Someone";
+  let actorName = "Someone";
   try {
     const [rows] = await db.query(
       "SELECT username FROM users WHERE id = ? LIMIT 1",
-      [senderId],
+      [actorId],
     );
-    if (rows[0]?.username) senderName = rows[0].username;
+    if (rows[0]?.username) actorName = rows[0].username;
   } catch (error) {
-    console.error("Could not load post like sender name:", error.message);
+    console.error("Could not load notification actor name.", {
+      code: safeErrorCode(error),
+    });
   }
 
+  const action = {
+    follow: "started following you",
+    like: entityType === "comment" ? "liked your comment" : "liked your content",
+    comment: "commented on your content",
+    reply: "replied to your comment",
+    mention: "mentioned you in a story",
+  }[eventType] || "sent you a notification";
+
   return sendPushNotificationToUser(
+    recipientId,
+    { title: `${actorName} ${action}`, body: `${actorName} ${action}.` },
+    { type: eventType, entityType, entityId, actorId },
+  );
+}
+
+async function sendPostLikeNotification(receiverId, senderId, postId) {
+  return sendActivityPushNotification(
     receiverId,
-    {
-      title: `${senderName} liked your post`,
-      body: `${senderName} liked your post.`,
-    },
-    {
-      type: "post_like",
-      postId,
-      senderId,
-    },
+    senderId,
+    "like",
+    "post",
+    postId,
   );
 }
 
 module.exports = {
   sendPushNotificationToUser,
   sendPushNotificationToTokens,
+  sendActivityPushNotification,
   sendPostLikeNotification,
 };

@@ -24,6 +24,7 @@ async function createUser(
   profileImage = null,
   deviceToken = null,
   role = "user",
+  phone = null,
 ) {
   const cols = await getTableInfo();
 
@@ -63,6 +64,10 @@ async function createUser(
       "Cannot register an admin because the users table is missing the role column.",
     );
   }
+  if (phone && cols.includes("phone")) {
+    insertColumns.push("phone");
+    params.push(phone);
+  }
 
   const placeholders = params.map(() => "?").join(", ");
   const finalQuery = `INSERT INTO users (${insertColumns.join(", ")}) VALUES (${placeholders})`;
@@ -76,6 +81,13 @@ async function getUserByEmail(email) {
   return rows[0];
 }
 
+async function getUserByPhone(phone) {
+  const [rows] = await db.query(`SELECT * FROM users WHERE phone = ? LIMIT 1`, [
+    phone,
+  ]);
+  return rows[0];
+}
+
 async function getUserById(id) {
   const [rows] = await db.query(`SELECT * FROM users WHERE id = ?`, [id]);
   if (!rows[0]) return null;
@@ -86,6 +98,7 @@ async function getUserById(id) {
     id: user.id,
     username: user.username,
     email: user.email,
+    phone: user.phone || "",
     name: user.full_name || user.name || "",
     bio: user.bio || "",
     profileImage: user.profile_image || user.profileImage || "",
@@ -207,6 +220,7 @@ async function saveAuthTokens(id, accessToken, refreshToken, deviceToken) {
 module.exports = {
   createUser,
   getUserByEmail,
+  getUserByPhone,
   getUserById,
   getUserByUsername,
   searchUsers,

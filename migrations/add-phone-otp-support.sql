@@ -1,0 +1,3 @@
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS phone VARCHAR(20) NULL,
+  ADD UNIQUE INDEX IF NOT EXISTS uq_users_phone (phone);

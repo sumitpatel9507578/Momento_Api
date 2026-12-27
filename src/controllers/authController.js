@@ -3,6 +3,7 @@ const crypto = require("node:crypto");
 const jwt = require("jsonwebtoken");
 const userModel = require("../models/userModel");
 const db = require("../config/db");
+const openWaOtp = require("../services/openWaOtpService");
 
 async function register(req, res) {
   console.log(
@@ -11,6 +12,10 @@ async function register(req, res) {
   );
   try {
     const { username, email, password } = req.body;
+    const phone =
+      typeof req.body.phone === "string"
+        ? openWaOtp.normalizePhone(req.body.phone)
+        : "";
     const deviceToken = req.body.deviceToken || req.body.device_token || null;
     let assignedRole = "user";
 
@@ -30,6 +35,23 @@ async function register(req, res) {
         success: false,
         message: "Required fields missing (username, email, password)",
       });
+    }
+
+    if (phone) {
+      if (!req.body.otp) {
+        return res.status(400).json({
+          success: false,
+          message: "Phone OTP is required",
+        });
+      }
+      try {
+        await openWaOtp.verifyOtp(phone, req.body.otp);
+      } catch (error) {
+        return res.status(error.status || 502).json({
+          success: false,
+          message: error.message,
+        });
+      }
     }
 
     if (
@@ -86,6 +108,7 @@ async function register(req, res) {
       profileImage,
       deviceToken,
       assignedRole,
+      phone || null,
     );
     console.log("[AUTH] User created in DB with ID:", id);
 
@@ -431,6 +454,111 @@ async function resetPassword(req, res) {
   }
 }
 
+async function sendPhoneOtp(req, res) {
+  const phone =
+    typeof req.body?.phone === "string" ? req.body.phone : "";
+  try {
+    await openWaOtp.sendOtp(phone);
+    return res.json({
+      success: true,
+      message: "OTP sent successfully",
+    });
+  } catch (error) {
+    console.error("Send phone OTP error:", error.message);
+    return res.status(error.status || 502).json({
+      success: false,
+      message: error.message,
+    });
+  }
+}
+
+async function verifyPhoneOtp(req, res) {
+  const phone =
+    typeof req.body?.phone === "string" ? req.body.phone : "";
+  try {
+    await openWaOtp.verifyOtp(phone, req.body?.otp);
+    return res.json({
+      success: true,
+      message: "Phone OTP verified successfully",
+    });
+  } catch (error) {
+    console.error("Verify phone OTP error:", error.message);
+    return res.status(error.status || 502).json({
+      success: false,
+      message: error.message,
+    });
+  }
+}
+
+async function forgotPasswordPhone(req, res) {
+  const phone =
+    typeof req.body?.phone === "string"
+      ? openWaOtp.normalizePhone(req.body.phone)
+      : "";
+  try {
+    const user = phone ? await userModel.getUserByPhone(phone) : null;
+    if (user) {
+      await openWaOtp.sendOtp(phone);
+    }
+    return res.json({
+      success: true,
+      message:
+        "If an account exists for this phone number, password reset OTP will be sent.",
+    });
+  } catch (error) {
+    console.error("Forgot password phone error:", error.message);
+    return res.status(error.status || 502).json({
+      success: false,
+      message: "Password reset OTP delivery failed",
+    });
+  }
+}
+
+async function resetPasswordPhone(req, res) {
+  const phone =
+    typeof req.body?.phone === "string"
+      ? openWaOtp.normalizePhone(req.body.phone)
+      : "";
+  const password = req.body?.password;
+
+  if (
+    typeof password !== "string" ||
+    password.length < 8 ||
+    password.length > 128
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Password must be between 8 and 128 characters",
+    });
+  }
+
+  try {
+    await openWaOtp.verifyOtp(phone, req.body?.otp);
+    const user = await userModel.getUserByPhone(phone);
+    if (!user) {
+      return res.status(400).json({
+        success: false,
+        message: "Phone number is invalid or no account exists",
+      });
+    }
+    const passwordHash = await bcrypt.hash(password, 10);
+    await db.query(
+      "UPDATE users SET password = ?, access_token = NULL, refresh_token = NULL WHERE id = ?",
+      [passwordHash, user.id],
+    );
+    return res.json({
+      success: true,
+      message: "Password reset successfully",
+    });
+  } catch (error) {
+    console.error("Reset password phone error:", error.message);
+    return res.status(error.status || 502).json({
+      success: false,
+      message: error.message,
+    });
+  }
+}
+
 module.exports = {
   register,
   login,
@@ -438,4 +566,8 @@ module.exports = {
   logout,
   forgotPassword,
   resetPassword,
+  sendPhoneOtp,
+  verifyPhoneOtp,
+  forgotPasswordPhone,
+  resetPasswordPhone,
 };

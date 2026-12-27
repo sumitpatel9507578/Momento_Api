@@ -275,13 +275,13 @@ async function likePost(req, res) {
         hasPostId ? "post" : "reel",
         contentId,
       );
-      if (hasPostId) {
-        void notificationService.sendPostLikeNotification(
-          ownerId,
-          req.user.id,
-          contentId,
-        );
-      }
+      void notificationService.sendActivityPushNotification(
+        ownerId,
+        req.user.id,
+        "like",
+        hasPostId ? "post" : "reel",
+        contentId,
+      );
     } catch (error) {
       console.error("Like notification handling failed:", error.message);
     }
@@ -349,6 +349,20 @@ async function createComment(req, res) {
         });
     }
     const contentOwnerId = await postModel.getContentOwner(postId, reelId);
+    const parentCommentOwnerId = parentCommentId
+      ? await postModel.getCommentAuthorOnContent(
+          parentCommentId,
+          postId,
+          reelId,
+        )
+      : null;
+    if (parentCommentId && parentCommentOwnerId == null) {
+      return res.status(400).json({
+        success: false,
+        message: "Parent comment was not found on this content",
+      });
+    }
+
     const commentId = await postModel.createComment(
       req.user.id,
       postId,
@@ -356,13 +370,47 @@ async function createComment(req, res) {
       reelId,
       parentCommentId,
     );
+    const entityType = reelId ? "reel" : "post";
+    const entityId = reelId || postId;
+    const notificationRecipient =
+      parentCommentId && Number(parentCommentOwnerId) === Number(contentOwnerId)
+        ? parentCommentOwnerId
+        : contentOwnerId;
+    const notificationType = parentCommentId ? "reply" : "comment";
     await notificationModel.createNotification(
-      contentOwnerId,
+      notificationRecipient,
       req.user.id,
-      "comment",
-      reelId ? "reel" : "post",
-      reelId || postId,
+      notificationType,
+      parentCommentId ? "comment" : entityType,
+      parentCommentId || entityId,
     );
+    void notificationService.sendActivityPushNotification(
+      notificationRecipient,
+      req.user.id,
+      notificationType,
+      parentCommentId ? "comment" : entityType,
+      parentCommentId || entityId,
+    );
+
+    if (
+      parentCommentId &&
+      Number(parentCommentOwnerId) !== Number(contentOwnerId)
+    ) {
+      await notificationModel.createNotification(
+        contentOwnerId,
+        req.user.id,
+        "comment",
+        entityType,
+        entityId,
+      );
+      void notificationService.sendActivityPushNotification(
+        contentOwnerId,
+        req.user.id,
+        "comment",
+        entityType,
+        entityId,
+      );
+    }
 
     return res.status(201).json({
       success: true,
