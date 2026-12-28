@@ -11,6 +11,7 @@ router.post("/refresh", c.refresh);
 router.post("/logout", authMiddleware, c.logout);
 router.post("/forgot-password", c.forgotPassword);
 router.post("/reset-password", c.resetPassword);
+router.get("/otp/status", c.getPhoneOtpStatus);
 router.post("/otp/send", sensitiveRateLimit(15 * 60 * 1000, 10), c.sendPhoneOtp);
 router.post("/otp/verify", sensitiveRateLimit(15 * 60 * 1000, 20), c.verifyPhoneOtp);
 router.post("/forgot-password-phone", sensitiveRateLimit(15 * 60 * 1000, 10), c.forgotPasswordPhone);

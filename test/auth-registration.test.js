@@ -169,3 +169,33 @@ test("user creation writes the supplied role when the users schema supports it",
   assert.match(insertQuery, /role/);
   assert.equal(insertParams.at(-1), "admin");
 });
+
+test("phone registration fails instead of dropping the phone when its migration is missing", async (t) => {
+  const originalQuery = db.query;
+  db.query = async (query) => {
+    if (query.startsWith("SHOW COLUMNS FROM users")) {
+      return [
+        ["username", "email", "password", "role"].map((Field) => ({ Field })),
+      ];
+    }
+    throw new Error("User insert must not run without the phone column");
+  };
+  t.after(() => {
+    db.query = originalQuery;
+  });
+
+  await assert.rejects(
+    () =>
+      userModel.createUser(
+        "test-user",
+        "test@example.com",
+        "hashed-password",
+        "Test User",
+        null,
+        null,
+        "user",
+        "919876543210",
+      ),
+    /missing the phone column/,
+  );
+});

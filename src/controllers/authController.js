@@ -12,10 +12,9 @@ async function register(req, res) {
   );
   try {
     const { username, email, password } = req.body;
-    const phone =
-      typeof req.body.phone === "string"
-        ? openWaOtp.normalizePhone(req.body.phone)
-        : "";
+    const phone = openWaOtp.normalizePhone(req.body.phone);
+    const verificationToken =
+      req.body.verificationToken || req.body.phoneVerificationToken || null;
     const deviceToken = req.body.deviceToken || req.body.device_token || null;
     let assignedRole = "user";
 
@@ -38,14 +37,18 @@ async function register(req, res) {
     }
 
     if (phone) {
-      if (!req.body.otp) {
+      if (!verificationToken && !req.body.otp) {
         return res.status(400).json({
           success: false,
           message: "Phone OTP is required",
         });
       }
       try {
-        await openWaOtp.verifyOtp(phone, req.body.otp);
+        if (verificationToken) {
+          openWaOtp.verifyVerificationToken(verificationToken, phone);
+        } else {
+          await openWaOtp.verifyOtp(phone, req.body.otp);
+        }
       } catch (error) {
         return res.status(error.status || 502).json({
           success: false,
@@ -455,48 +458,81 @@ async function resetPassword(req, res) {
 }
 
 async function sendPhoneOtp(req, res) {
-  const phone =
-    typeof req.body?.phone === "string" ? req.body.phone : "";
+  const phone = req.body?.phone;
   try {
-    await openWaOtp.sendOtp(phone);
+    const result = await openWaOtp.sendOtp(phone);
     return res.json({
       success: true,
-      message: "OTP sent successfully",
+      message: result.message || "OTP sent successfully",
+      data: {
+        phone: openWaOtp.normalizePhone(phone),
+        expiresIn: result.expiresIn,
+        messageId: result.messageId || null,
+      },
     });
   } catch (error) {
     console.error("Send phone OTP error:", error.message);
+    if (error.retryAfter !== undefined) {
+      res.set("Retry-After", String(error.retryAfter));
+    }
     return res.status(error.status || 502).json({
       success: false,
       message: error.message,
+      ...(error.retryAfter !== undefined ? { retryAfter: error.retryAfter } : {}),
     });
   }
 }
 
 async function verifyPhoneOtp(req, res) {
-  const phone =
-    typeof req.body?.phone === "string" ? req.body.phone : "";
+  const phone = openWaOtp.normalizePhone(req.body?.phone);
   try {
     await openWaOtp.verifyOtp(phone, req.body?.otp);
+    const verificationToken = openWaOtp.issueVerificationToken(phone);
     return res.json({
       success: true,
       message: "Phone OTP verified successfully",
+      data: {
+        verified: true,
+        phone,
+        ...(verificationToken ? { verificationToken } : {}),
+      },
     });
   } catch (error) {
     console.error("Verify phone OTP error:", error.message);
     return res.status(error.status || 502).json({
       success: false,
       message: error.message,
+      ...(error.attemptsLeft !== undefined
+        ? { attemptsLeft: error.attemptsLeft }
+        : {}),
     });
   }
 }
 
+async function getPhoneOtpStatus(_req, res) {
+  const health = await openWaOtp.checkGatewayHealth();
+  return res.status(health.reachable ? 200 : 503).json({
+    success: health.reachable && health.whatsappReady,
+    data: health,
+  });
+}
+
 async function forgotPasswordPhone(req, res) {
-  const phone =
-    typeof req.body?.phone === "string"
-      ? openWaOtp.normalizePhone(req.body.phone)
-      : "";
+  const phone = openWaOtp.normalizePhone(req.body?.phone);
+  let user = null;
   try {
-    const user = phone ? await userModel.getUserByPhone(phone) : null;
+    user = phone ? await userModel.getUserByPhone(phone) : null;
+  } catch (dbError) {
+    console.error("Forgot password phone DB error:", dbError.code || dbError.message);
+    return res.status(500).json({
+      success: false,
+      message:
+        dbError.code === "ER_BAD_FIELD_ERROR"
+          ? "Phone column missing in users table. Run migrations/add-phone-otp-support.sql."
+          : "Failed to look up phone account",
+    });
+  }
+  try {
     if (user) {
       await openWaOtp.sendOtp(phone);
     }
@@ -507,19 +543,22 @@ async function forgotPasswordPhone(req, res) {
     });
   } catch (error) {
     console.error("Forgot password phone error:", error.message);
+    if (error.retryAfter !== undefined) {
+      res.set("Retry-After", String(error.retryAfter));
+    }
     return res.status(error.status || 502).json({
       success: false,
-      message: "Password reset OTP delivery failed",
+      message: error.message || "Password reset OTP delivery failed",
+      ...(error.retryAfter !== undefined ? { retryAfter: error.retryAfter } : {}),
     });
   }
 }
 
 async function resetPasswordPhone(req, res) {
-  const phone =
-    typeof req.body?.phone === "string"
-      ? openWaOtp.normalizePhone(req.body.phone)
-      : "";
+  const phone = openWaOtp.normalizePhone(req.body?.phone);
   const password = req.body?.password;
+  const verificationToken =
+    req.body?.verificationToken || req.body?.phoneVerificationToken || null;
 
   if (
     typeof password !== "string" ||
@@ -533,7 +572,11 @@ async function resetPasswordPhone(req, res) {
   }
 
   try {
-    await openWaOtp.verifyOtp(phone, req.body?.otp);
+    if (verificationToken) {
+      openWaOtp.verifyVerificationToken(verificationToken, phone);
+    } else {
+      await openWaOtp.verifyOtp(phone, req.body?.otp);
+    }
     const user = await userModel.getUserByPhone(phone);
     if (!user) {
       return res.status(400).json({
@@ -568,6 +611,7 @@ module.exports = {
   resetPassword,
   sendPhoneOtp,
   verifyPhoneOtp,
+  getPhoneOtpStatus,
   forgotPasswordPhone,
   resetPasswordPhone,
 };

@@ -4,6 +4,7 @@ const http = require("node:http");
 const app = require("./src/app");
 const db = require("./src/config/db");
 const attachChatSocket = require("./src/services/chatSocket");
+const openWaOtp = require("./src/services/openWaOtpService");
 
 const PORT = process.env.PORT || 3500;
 
@@ -18,6 +19,22 @@ async function startServer() {
     attachChatSocket(server);
     server.listen(PORT, "0.0.0.0", () => {
       console.log(`Server running on port ${PORT}`);
+      openWaOtp
+        .checkGatewayHealth()
+        .then((health) => {
+          if (!health.configured || !health.reachable) {
+            console.warn("[OPENWA-OTP] Gateway warning:", health.error);
+          } else if (!health.whatsappReady) {
+            console.warn(
+              `[OPENWA-OTP] Gateway reachable at ${health.baseUrl}, but NO WhatsApp sender is linked/active yet (${health.activeSenders}/${health.totalSenders} senders). Open ${health.baseUrl} to pair your WhatsApp number.`,
+            );
+          } else {
+            console.log(
+              `[OPENWA-OTP] Gateway ready at ${health.baseUrl} (provider=${health.provider}, app=${health.appSlug}, activeSenders=${health.activeSenders})`,
+            );
+          }
+        })
+        .catch(() => {});
     });
   } catch (error) {
     console.error(

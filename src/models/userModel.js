@@ -64,7 +64,12 @@ async function createUser(
       "Cannot register an admin because the users table is missing the role column.",
     );
   }
-  if (phone && cols.includes("phone")) {
+  if (phone && !cols.includes("phone")) {
+    throw new Error(
+      "Cannot register a phone-verified user because the users table is missing the phone column. Run the phone OTP migration.",
+    );
+  }
+  if (phone) {
     insertColumns.push("phone");
     params.push(phone);
   }
