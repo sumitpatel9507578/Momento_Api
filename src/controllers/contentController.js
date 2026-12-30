@@ -2,6 +2,7 @@ const postModel = require("../models/postModel");
 const userModel = require("../models/userModel");
 const db = require("../config/db");
 const notificationModel = require("../models/notificationModel");
+const notificationService = require("../services/notificationService");
 const { trackContentView } = require("../services/contentViewTracker");
 
 // Get reels feed
@@ -442,6 +443,13 @@ async function likeStory(req, res) {
       });
     }
     await notificationModel.createNotification(
+      likeStatus.ownerId,
+      userId,
+      "like",
+      "story",
+      storyId,
+    );
+    void notificationService.sendActivityPushNotification(
       likeStatus.ownerId,
       userId,
       "like",

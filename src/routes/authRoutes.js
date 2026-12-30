@@ -7,6 +7,7 @@ const sensitiveRateLimit = require("../middleware/sensitiveRateLimit");
 
 router.post("/register", upload.single("profileImage"), c.register);
 router.post("/login", c.login);
+router.post("/google", c.googleAuth);
 router.post("/refresh", c.refresh);
 router.post("/logout", authMiddleware, c.logout);
 router.post("/forgot-password", c.forgotPassword);

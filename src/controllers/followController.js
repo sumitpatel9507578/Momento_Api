@@ -1,6 +1,7 @@
 const followModel = require("../models/followModel");
 const userModel = require("../models/userModel");
 const notificationModel = require("../models/notificationModel");
+const notificationService = require("../services/notificationService");
 
 // Follow another user while preventing self-follows and duplicates
 async function followUser(req, res) {
@@ -49,6 +50,13 @@ async function followUser(req, res) {
 
     await followModel.createFollow(req.user.id, targetUserId);
     await notificationModel.createNotification(
+      targetUserId,
+      req.user.id,
+      "follow",
+      "user",
+      req.user.id,
+    );
+    void notificationService.sendActivityPushNotification(
       targetUserId,
       req.user.id,
       "follow",

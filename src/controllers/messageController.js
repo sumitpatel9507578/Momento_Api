@@ -1,6 +1,7 @@
 const postModel = require("../models/postModel");
 const userModel = require("../models/userModel");
 const attachChatSocket = require("../services/chatSocket");
+const notificationService = require("../services/notificationService");
 const { isValidMessageType } = require("../utils/messageTypes");
 
 function isPositiveInteger(value) {
@@ -152,6 +153,11 @@ async function createMessage(req, res) {
       postOwnerUsername,
     );
     attachChatSocket.emitMessage(senderId, numericReceiverId, createdMessage);
+    void notificationService.sendMessagePushNotification(
+      numericReceiverId,
+      senderId,
+      content || (resolvedMessageType === "image" ? "Sent a photo" : resolvedMessageType === "video" ? "Sent a video" : "Sent a message"),
+    );
 
     return res.status(201).json({
       success: true,

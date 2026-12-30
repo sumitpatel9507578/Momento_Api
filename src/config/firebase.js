@@ -1,4 +1,10 @@
-const admin = require("firebase-admin");
+const {
+  initializeApp,
+  getApps,
+  cert,
+  applicationDefault,
+} = require("firebase-admin/app");
+const { getMessaging: getFirebaseMessaging } = require("firebase-admin/messaging");
 
 let firebaseApp = null;
 
@@ -7,7 +13,20 @@ function getServiceAccount() {
   if (rawServiceAccount) {
     let serviceAccount;
     try {
-      serviceAccount = JSON.parse(rawServiceAccount);
+      const cleaned = rawServiceAccount.trim().replace(/^['"]|['"]$/g, "");
+      serviceAccount = JSON.parse(cleaned);
+      if (typeof serviceAccount.private_key === "string") {
+        serviceAccount.private_key = serviceAccount.private_key.replace(
+          /\\n/g,
+          "\n",
+        );
+      }
+      if (typeof serviceAccount.privateKey === "string") {
+        serviceAccount.privateKey = serviceAccount.privateKey.replace(
+          /\\n/g,
+          "\n",
+        );
+      }
     } catch {
       const error = new Error("Firebase service-account JSON is invalid");
       error.code = "firebase/invalid-configuration";
@@ -59,7 +78,7 @@ function getServiceAccount() {
 function initializeFirebase() {
   if (firebaseApp) return firebaseApp;
 
-  const existingDefaultApp = admin.apps.find((app) => app.name === "[DEFAULT]");
+  const existingDefaultApp = getApps().find((app) => app.name === "[DEFAULT]");
   if (existingDefaultApp) {
     firebaseApp = existingDefaultApp;
     return firebaseApp;
@@ -68,21 +87,21 @@ function initializeFirebase() {
   try {
     const serviceAccount = getServiceAccount();
     const credential = serviceAccount
-      ? admin.credential.cert(serviceAccount)
-      : admin.credential.applicationDefault();
+      ? cert(serviceAccount)
+      : applicationDefault();
 
-    firebaseApp = admin.initializeApp({ credential });
+    firebaseApp = initializeApp({ credential });
     console.info("Firebase Admin initialized.");
     return firebaseApp;
   } catch (error) {
     const code = error.code || "firebase/initialization-failed";
-    console.error("Firebase Admin initialization failed.", { code });
+    console.error("Firebase Admin initialization failed.", { code, message: error.message });
     throw error;
   }
 }
 
 function getMessaging() {
-  return admin.messaging(initializeFirebase());
+  return getFirebaseMessaging(initializeFirebase());
 }
 
 module.exports = {

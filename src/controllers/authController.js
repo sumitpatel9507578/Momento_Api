@@ -2,8 +2,65 @@ const bcrypt = require("bcryptjs");
 const crypto = require("node:crypto");
 const jwt = require("jsonwebtoken");
 const userModel = require("../models/userModel");
+const userDeviceModel = require("../models/userDeviceModel");
 const db = require("../config/db");
 const openWaOtp = require("../services/openWaOtpService");
+
+const DEFAULT_GOOGLE_CLIENT_IDS = [
+  "76237482233-d51bgtts5m0ihjhe67parnlr9pdscdea.apps.googleusercontent.com",
+];
+
+function getAllowedGoogleClientIds() {
+  const configured = String(process.env.GOOGLE_CLIENT_IDS || "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return configured.length > 0 ? configured : DEFAULT_GOOGLE_CLIENT_IDS;
+}
+
+async function issueSessionTokens(user, deviceToken = null, deviceType = "android") {
+  const token = jwt.sign(
+    {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      role: user.role || "user",
+    },
+    process.env.JWT_SECRET || "momento_fallback_secret",
+    { expiresIn: "7d" },
+  );
+  const refreshToken = jwt.sign(
+    { id: user.id, username: user.username, role: user.role || "user" },
+    process.env.JWT_REFRESH_SECRET ||
+      process.env.JWT_SECRET ||
+      "momento_fallback_secret",
+    { expiresIn: "30d" },
+  );
+
+  await userModel.saveAuthTokens(user.id, token, refreshToken, deviceToken);
+
+  if (typeof deviceToken === "string" && deviceToken.trim()) {
+    try {
+      await userDeviceModel.saveOrUpdateDeviceToken(
+        user.id,
+        deviceToken.trim(),
+        deviceType || "android",
+      );
+    } catch (deviceErr) {
+      console.error("[AUTH] Failed to sync device token to user_devices:", deviceErr.message);
+    }
+  }
+
+  return { token, accessToken: token, refreshToken };
+}
+
+function isUserBlocked(userRecord) {
+  return (
+    Number(userRecord?.is_blocked) === 1 ||
+    Number(userRecord?.is_active) === 0 ||
+    String(userRecord?.status || "").toLowerCase() === "blocked"
+  );
+}
 
 async function register(req, res) {
   console.log(
@@ -116,11 +173,16 @@ async function register(req, res) {
     console.log("[AUTH] User created in DB with ID:", id);
 
     const user = await userModel.getUserById(id);
+    const session = await issueSessionTokens(
+      user,
+      deviceToken,
+      req.body.deviceType || req.body.device_type || "android",
+    );
 
     return res.status(201).json({
       success: true,
       message: "User registered successfully",
-      data: { user },
+      data: { ...session, user },
     });
   } catch (error) {
     console.error("[AUTH] Register Crash:", error);
@@ -164,10 +226,7 @@ async function login(req, res) {
         .status(401)
         .json({ success: false, message: "Invalid credentials" });
 
-    const isBlocked =
-      Number(userInDb.is_blocked) === 1 ||
-      Number(userInDb.is_active) === 0 ||
-      String(userInDb.status || "").toLowerCase() === "blocked";
+    const isBlocked = isUserBlocked(userInDb);
 
     if (isBlocked) {
       return res.status(403).json({
@@ -184,30 +243,16 @@ async function login(req, res) {
         .json({ success: false, message: "Invalid credentials" });
 
     const user = await userModel.getUserById(userInDb.id);
-    const token = jwt.sign(
-      {
-        id: user.id,
-        username: user.username,
-        email: user.email,
-        role: user.role || "user",
-      },
-      process.env.JWT_SECRET || "momento_fallback_secret",
-      { expiresIn: "7d" },
+    const session = await issueSessionTokens(
+      user,
+      deviceToken,
+      req.body.deviceType || req.body.device_type || "android",
     );
-    const refreshToken = jwt.sign(
-      { id: user.id, username: user.username, role: user.role || "user" },
-      process.env.JWT_REFRESH_SECRET ||
-        process.env.JWT_SECRET ||
-        "momento_fallback_secret",
-      { expiresIn: "30d" },
-    );
-
-    await userModel.saveAuthTokens(user.id, token, refreshToken, deviceToken);
 
     return res.status(200).json({
       success: true,
       message: "Login successful",
-      data: { token, accessToken: token, refreshToken, user: user },
+      data: { ...session, user },
     });
   } catch (error) {
     console.error("[AUTH] Login Crash:", error);
@@ -602,9 +647,126 @@ async function resetPasswordPhone(req, res) {
   }
 }
 
+async function googleAuth(req, res) {
+  const idToken =
+    typeof req.body?.idToken === "string"
+      ? req.body.idToken.trim()
+      : typeof req.body?.id_token === "string"
+        ? req.body.id_token.trim()
+        : "";
+  const deviceToken = req.body?.deviceToken || req.body?.device_token || null;
+  const deviceType = req.body?.deviceType || req.body?.device_type || "android";
+
+  if (!idToken) {
+    return res.status(400).json({
+      success: false,
+      message: "Google ID token is required",
+    });
+  }
+
+  try {
+    const verifyRes = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+    );
+    if (!verifyRes.ok) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid Google ID token",
+      });
+    }
+
+    const googleProfile = await verifyRes.json();
+    const allowedClientIds = getAllowedGoogleClientIds();
+    const audMatches = allowedClientIds.includes(String(googleProfile.aud || ""));
+    const emailVerified =
+      googleProfile.email_verified === true ||
+      googleProfile.email_verified === "true";
+
+    if (!audMatches) {
+      return res.status(401).json({
+        success: false,
+        message: "Google token audience mismatch",
+      });
+    }
+    if (!emailVerified || !googleProfile.email) {
+      return res.status(401).json({
+        success: false,
+        message: "Google account email is not verified",
+      });
+    }
+
+    const email = String(googleProfile.email).trim().toLowerCase();
+    const fullName =
+      String(req.body?.name || googleProfile.name || "Google User").trim();
+    const photoUrl =
+      String(req.body?.photoUrl || googleProfile.picture || "").trim() || null;
+
+    let userInDb = await userModel.getUserByEmail(email);
+    let isNewUser = false;
+
+    if (userInDb) {
+      if (isUserBlocked(userInDb)) {
+        return res.status(403).json({
+          success: false,
+          message:
+            "Aapka account Admin dwara block kar diya gaya hai. Access Denied.",
+        });
+      }
+    } else {
+      isNewUser = true;
+      let baseUsername = email
+        .split("@")[0]
+        .replace(/[^a-zA-Z0-9_]/g, "")
+        .toLowerCase();
+      if (baseUsername.length < 3) baseUsername = `user_${Date.now() % 100000}`;
+
+      let candidateUsername = baseUsername;
+      const existingUsername = await userModel.getUserByUsername(candidateUsername);
+      if (existingUsername) {
+        candidateUsername = `${baseUsername}_${Math.floor(1000 + Math.random() * 9000)}`;
+      }
+
+      const randomPasswordHash = await bcrypt.hash(
+        crypto.randomBytes(32).toString("hex"),
+        10,
+      );
+
+      const newUserId = await userModel.createUser(
+        candidateUsername,
+        email,
+        randomPasswordHash,
+        fullName,
+        photoUrl,
+        deviceToken,
+        "user",
+        null,
+      );
+      userInDb = { id: newUserId };
+    }
+
+    const user = await userModel.getUserById(userInDb.id);
+    const session = await issueSessionTokens(user, deviceToken, deviceType);
+
+    return res.status(isNewUser ? 201 : 200).json({
+      success: true,
+      message: isNewUser
+        ? "Account created via Google!"
+        : "Logged in with Google!",
+      data: { ...session, user, isNewUser },
+    });
+  } catch (error) {
+    console.error("[AUTH] Google auth error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Google Sign-In failed on server",
+    });
+  }
+}
+
 module.exports = {
   register,
   login,
+  googleAuth,
   refresh,
   logout,
   forgotPassword,

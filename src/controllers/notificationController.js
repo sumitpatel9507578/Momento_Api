@@ -1,5 +1,6 @@
 const notificationModel = require("../models/notificationModel");
 const userDeviceModel = require("../models/userDeviceModel");
+const notificationService = require("../services/notificationService");
 
 // Get notifications for the authenticated user
 async function getNotifications(req, res) {
@@ -106,12 +107,17 @@ async function registerDevice(req, res) {
 }
 
 async function deactivateDevice(req, res) {
-  const fcmToken =
-    typeof req.body.fcmToken === "string"
-      ? req.body.fcmToken.trim()
-      : typeof req.body.fcm_token === "string"
-        ? req.body.fcm_token.trim()
-        : "";
+  const rawToken =
+    req.body?.fcmToken ??
+    req.body?.fcm_token ??
+    req.body?.deviceToken ??
+    req.body?.device_token ??
+    req.query?.fcmToken ??
+    req.query?.fcm_token ??
+    req.query?.deviceToken ??
+    req.query?.device_token ??
+    "";
+  const fcmToken = typeof rawToken === "string" ? rawToken.trim() : "";
   if (!fcmToken) {
     return res.status(400).json({
       success: false,
@@ -130,10 +136,39 @@ async function deactivateDevice(req, res) {
   }
 }
 
+async function sendTestNotification(req, res) {
+  try {
+    const tokens = await userDeviceModel.getActiveDeviceTokensByUserId(req.user.id);
+    const result = await notificationService.sendPushNotificationToUser(
+      req.user.id,
+      {
+        title: "Momento Test",
+        body: "Push notifications are working!",
+      },
+      { type: "test", entityType: "system", entityId: req.user.id, actorId: req.user.id },
+    );
+    return res.status(200).json({
+      success: result.sent > 0,
+      message:
+        result.sent > 0
+          ? "Test notification sent"
+          : "No push delivered. Check Firebase credentials and registered device tokens.",
+      data: { activeTokenCount: tokens.length, ...result },
+    });
+  } catch (error) {
+    console.error("Test notification error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to send test notification",
+    });
+  }
+}
+
 module.exports = {
   getNotifications,
   markRead,
   markAllRead,
   registerDevice,
   deactivateDevice,
+  sendTestNotification,
 };

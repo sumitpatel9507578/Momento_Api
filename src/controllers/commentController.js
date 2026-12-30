@@ -1,5 +1,6 @@
 const db = require("../config/db");
 const notificationModel = require("../models/notificationModel");
+const notificationService = require("../services/notificationService");
 const postModel = require("../models/postModel");
 
 function parseId(value) {
@@ -43,6 +44,13 @@ async function toggleLike(req, res) {
       [commentId],
     );
     await notificationModel.createNotification(
+      ownerRows[0]?.userId,
+      userId,
+      "like",
+      "comment",
+      commentId,
+    );
+    void notificationService.sendActivityPushNotification(
       ownerRows[0]?.userId,
       userId,
       "like",

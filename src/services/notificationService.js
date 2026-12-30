@@ -48,8 +48,17 @@ async function sendPushNotificationToTokens(tokens, notification, data = {}) {
         tokens: batch,
         notification,
         data: toStringData(data),
-        android: { priority: "high" },
-        apns: { headers: { "apns-priority": "10" } },
+        android: {
+          priority: "high",
+          notification: {
+            channelId: "high_importance_channel",
+            sound: "default",
+          },
+        },
+        apns: {
+          headers: { "apns-priority": "10" },
+          payload: { aps: { sound: "default" } },
+        },
       });
 
       sent += response.successCount;
@@ -99,9 +108,25 @@ async function sendPushNotificationToTokens(tokens, notification, data = {}) {
   return { sent, failed, deactivated };
 }
 
+async function getFallbackUserDeviceToken(userId) {
+  try {
+    const [rows] = await db.query(
+      "SELECT device_token FROM users WHERE id = ? LIMIT 1",
+      [userId],
+    );
+    const token = rows[0]?.device_token;
+    return typeof token === "string" && token.trim() ? [token.trim()] : [];
+  } catch {
+    return [];
+  }
+}
+
 async function sendPushNotificationToUser(userId, notification, data = {}) {
   try {
-    const tokens = await userDeviceModel.getActiveDeviceTokensByUserId(userId);
+    let tokens = await userDeviceModel.getActiveDeviceTokensByUserId(userId);
+    if (!tokens.length) {
+      tokens = await getFallbackUserDeviceToken(userId);
+    }
     return await sendPushNotificationToTokens(tokens, notification, data);
   } catch (error) {
     console.error("FCM notification preparation failed.", {
@@ -109,6 +134,34 @@ async function sendPushNotificationToUser(userId, notification, data = {}) {
     });
     return { sent: 0, failed: 0, deactivated: 0 };
   }
+}
+
+async function sendMessagePushNotification(recipientId, senderId, previewText = "") {
+  if (!recipientId || Number(recipientId) === Number(senderId)) return null;
+
+  let senderName = "Someone";
+  try {
+    const [rows] = await db.query(
+      "SELECT username FROM users WHERE id = ? LIMIT 1",
+      [senderId],
+    );
+    if (rows[0]?.username) senderName = rows[0].username;
+  } catch (error) {
+    console.error("Could not load message sender name.", {
+      code: safeErrorCode(error),
+    });
+  }
+
+  const body =
+    typeof previewText === "string" && previewText.trim()
+      ? previewText.trim().slice(0, 120)
+      : "Sent you a message";
+
+  return sendPushNotificationToUser(
+    recipientId,
+    { title: senderName, body },
+    { type: "message", entityType: "message", entityId: senderId, actorId: senderId },
+  );
 }
 
 async function sendActivityPushNotification(
@@ -162,5 +215,6 @@ module.exports = {
   sendPushNotificationToUser,
   sendPushNotificationToTokens,
   sendActivityPushNotification,
+  sendMessagePushNotification,
   sendPostLikeNotification,
 };
